@@ -47,7 +47,13 @@ repos:
 
       - id: ty
         name: ty check
-        entry: uv run ty check
+        # Untracked Python files are excluded so that work in progress does not block unrelated
+        # commits. pre-commit stashes unstaged changes before running hooks, so tracked files are
+        # checked exactly as they will be committed. (ty's --exclude must not start with "/".)
+        entry: >-
+          bash -c 'git ls-files -z --others --exclude-standard -- "*.py" "*.pyi"
+          | xargs -0 -r printf -- "--exclude=%s\0"
+          | xargs -0 uv run ty check'
         language: system
         # ty checks the whole project rather than just the staged files: a change in b.py can
         # introduce a diagnostic in a.py, so passing only the staged paths would give a false

@@ -350,7 +350,7 @@ class DateTimeEncoder(ColumnEncoder):
         return dt.date() if self.date_only else dt
 
 
-def cast_value(value: Any, *, datatype: str, null_placeholder: Any = "") -> Any:
+def cast_value(value: Any, *, datatype: str, null_placeholder: Any = None) -> Any:
     """Aligns values as written in SQL and as stored in a database.
 
     In SQL queries, values are typically written as strings and the database handles the conversion to the appropriate
@@ -367,18 +367,26 @@ def cast_value(value: Any, *, datatype: str, null_placeholder: Any = "") -> Any:
 
     datatype = datatype.lower()
     match datatype:
-        case "integer" | "int" | "bigint" | "smallint":
-            return int(value)
+        case "integer" | "int" | "tinyint" | "smallint" | "bigint" | "hugeint" | "unsigned":
+            if isinstance(value, (int, np.int_)):
+                return value
+
+            try:
+                return int(value)
+            except ValueError:
+                return int(Decimal(str(value)))
+
         case "float" | "double" | "real" | "double precision":
             return float(value)
+
         case "varchar" | "text" | "character varying" | "char" | "character" | "string":
             return value
-        case "timestamp" | "timestamp without time zone" | "timestamp with time zone" if isinstance(
-            value, datetime.datetime
-        ):
-            return value
-        case "timestamp" | "timestamp without time zone" | "timestamp with time zone" if isinstance(value, str):
+
+        case "timestamp" | "timestamp without time zone" | "timestamp with time zone":
+            if isinstance(value, datetime.datetime):
+                return value
             return datetime.datetime.fromisoformat(value)
+
         case "date" if isinstance(value, datetime.datetime):
             return value.date()
         case "date" if isinstance(value, datetime.date):
@@ -389,19 +397,36 @@ def cast_value(value: Any, *, datatype: str, null_placeholder: Any = "") -> Any:
             # On the other hand, '1999-01-01' is still a valid datetime format. In this case, the time portion is
             # set to 00:00:00, which is exactly what we want anyway.
             return datetime.datetime.fromisoformat(value).date()
+
         case "boolean" if isinstance(value, bool):
             return value
         case "boolean" if isinstance(value, str):
             return value.lower() == "true"
+
+        case _ if datatype.startswith("varchar"):
+            # DuckDB represents VARCHAR(42) as VARCHAR(42). Postgres only uses VARCHAR. We catch both cases with this
+            # weird syntax.
+            return value
         case _ if datatype.startswith("numeric"):
             # DuckDB represents NUMERIC(42, 2) as NUMERIC(42, 2). Postgres only uses NUMERIC.
             # We catch both cases with this weird syntax.
             # The common DB adapters (psycopg, duckdb) automatically parse NUMERIC as (Python) Decimal.
             # We follow their lead to ensure seemless integration with their result sets.
+            if isinstance(value, Decimal):
+                return value
             return Decimal(str(value))
         case _ if datatype.startswith("decimal"):
             # DuckDB represents DECIMAL(42, 2) as DECIMAL(42, 2). Postgres only uses DECIMAL.
             # We catch both cases with this weird syntax.
+            if isinstance(value, Decimal):
+                return value
             return Decimal(str(value))
+
         case _:
             raise TypeError(f"Cannot preprocess value {value}: Unknown type {datatype}")
+
+
+def null_placeholder(dtype: str) -> Any:
+    match dtype.lower():
+        case "integer" | "int" | "bigint" | "smallint":
+            return

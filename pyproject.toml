@@ -1,6 +1,6 @@
 [project]
 name = "PostBOUND-Playground"
-version = "0.1.0"
+version = "0.2.0.dev0"
 description = "A curated collection of interesting and novel ideas in query optimization for relational database systems, implemented using the PostBOUND framework."
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -76,6 +76,7 @@ exclude = ["postbound_extensions/fastgres/**"]
 # These factories all return immutable value objects, so sharing one instance across all calls
 # (which is what a default argument does) is safe and intentional.
 extend-immutable-calls = [
+    "postbound_extensions.bayescard._core.BayesCardSpec.default",
     "postbound_extensions.lpbound._core.LpBoundSpec.default",
     "postbound_extensions.mscn._estimator.MscnHyperParams.default",
     "postbound_extensions.naru._hyperparams.NaruHyperParams.default",
