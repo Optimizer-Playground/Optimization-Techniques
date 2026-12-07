@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import collections
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from typing import Literal, assert_never, override
+from typing import Literal, Protocol, assert_never, override, runtime_checkable
 
 import postbound as pb
 from postbound.qal import SqlQuery
@@ -200,6 +200,119 @@ def _update_bound_freqs(
     }
 
 
+def catalog_from_estimator(
+    estimator: pb.CardinalityEstimator, *, database: pb.Database, frequency_type: UesEstimationType
+) -> UesCatalog:
+    """Creates a catalog for a custom cardinality estimator.
+
+    The maximum key frequencies are inferred from the database and its statistics catalog.
+
+    Parameters
+    ----------
+    estimator : pb.CardinalityEstimator
+        The custom cardinality estimator to use.
+    database : pb.Database
+        The database that provides max. frequency statistics
+    frequency_type : UesEstimationType
+        Whether to compute perfect maximum frequencies or to use the database's native statistics catalog.
+    """
+    match frequency_type:
+        case "perfect":
+            return _CustomCatalog(estimator, pb.db.PreciseStatistics(database))
+        case "native":
+            return _CustomCatalog(estimator, database.statistics())
+        case _:
+            assert_never(frequency_type)
+            raise ValueError(f"Unknown frequency type: {frequency_type}")
+
+
+@runtime_checkable
+class UesCatalog(Protocol):
+    """A custom provider for the statistics required by UES.
+
+    Each catalog must provide two functions: `max_frequency` and `filtered_cardinality`.
+
+    Use `catalog_from_estimator` to create a catalog for a custom cardinality estimator.
+    """
+
+    def max_frequency(self, column: pb.ColumnReference) -> int:
+        """Computes the maximum value frequency of the `column`."""
+        ...
+
+    def filtered_cardinality(self, query: pb.SqlQuery, base_table: pb.TableReference) -> pb.Cardinality:
+        """Computes the cardinality of the `base_table` after applying all applicable filters in the `query`."""
+        ...
+
+
+class _CustomCatalog:
+    """A catalog that uses an arbitrary cardinality estimator and statistics catalog."""
+
+    def __init__(self, estimator: pb.CardinalityEstimator, catalog: pb.db.StatisticsCatalog) -> None:
+        self._estimator = estimator
+        self._stats = catalog
+
+    def max_frequency(self, column: pb.ColumnReference) -> int:
+        mcvs = self._stats.most_common_values(column)
+        if mcvs is None:
+            return self._uniform_frequencies(column)
+        return mcvs.max_freq
+
+    def filtered_cardinality(self, query: pb.SqlQuery, base_table: pb.TableReference) -> pb.Cardinality:
+        return self._estimator.calculate_estimate(query, base_table)
+
+    def _uniform_frequencies(self, column: pb.ColumnReference) -> int:
+        if not pb.ColumnReference.assert_bound(column):
+            raise pb.UnboundColumnError(column)
+
+        total_card = self._stats.total_rows(column.table)
+        n_distinct = self._stats.num_distinct(column)
+        if total_card is None or n_distinct is None:
+            raise ValueError(f"Cannot determine max frequency for column {column} due to missing statistics.")
+        return round(int(total_card) / n_distinct)
+
+
+class _NativeCatalog:
+    """A catalog that uses the database's native cardinality estimator and statistics catalog."""
+
+    def __init__(self, database: pb.Database) -> None:
+        self._estimator = pb.opt.NativeCardinalityEstimator(database)
+        self._stats = database.statistics()
+
+    def max_frequency(self, column: pb.ColumnReference) -> int:
+        mcvs = self._stats.most_common_values(column)
+        if mcvs is None:
+            return self._uniform_frequencies(column)
+        return mcvs.max_freq
+
+    def filtered_cardinality(self, query: pb.SqlQuery, base_table: pb.TableReference) -> pb.Cardinality:
+        return self._estimator.calculate_estimate(query, base_table)
+
+    def _uniform_frequencies(self, column: pb.ColumnReference) -> int:
+        if not pb.ColumnReference.assert_bound(column):
+            raise pb.UnboundColumnError(column)
+
+        total_card = self._stats.total_rows(column.table)
+        n_distinct = self._stats.num_distinct(column)
+        if total_card is None or n_distinct is None:
+            raise ValueError(f"Cannot determine max frequency for column {column} due to missing statistics.")
+        return round(int(total_card) / n_distinct)
+
+
+class _PerfectCatalog:
+    """A catalog that uses perfect cardinality estimates and statistics."""
+
+    def __init__(self, database: pb.Database) -> None:
+        self._estimator = pb.opt.PerfectCardinalities(database)
+        self._stats = pb.db.PreciseStatistics(database)
+
+    def max_frequency(self, column: pb.ColumnReference) -> int:
+        mcvs = self._stats.most_common_values(column, k=1)
+        return mcvs.max_freq
+
+    def filtered_cardinality(self, query: pb.SqlQuery, base_table: pb.TableReference) -> pb.Cardinality:
+        return self._estimator.calculate_estimate(query, base_table)
+
+
 class UesJoinOrdering(pb.JoinOrdering):
     """UES is a pessimistic join ordering algorithm that combines upper bounds with a greedy enumeration strategy.
 
@@ -229,6 +342,8 @@ class UesJoinOrdering(pb.JoinOrdering):
         be worse due to inaccurate estimates. Furthermore, be aware that the *native* option goes against the original
         design of UES and is not recommended in an actual benchmarking scenario. The default is *perfect*.
 
+        A custom catalog can also be provided see the (minimal) `UesCatalog` protocol for details.
+
     See Also
     --------
     UesOperators : The corresponding operator selection logic for UES.
@@ -243,20 +358,22 @@ class UesJoinOrdering(pb.JoinOrdering):
         self,
         database: pb.Database | None = None,
         *,
-        estimations: UesEstimationType = "perfect",
+        estimations: UesEstimationType | UesCatalog = "perfect",
     ) -> None:
         super().__init__()
 
         database = database or pb.db.current_database()
         self._database = pb.db.ResultCache.create_cache(database)
         self._estimation_type = estimations
+
+        self._catalog: UesCatalog
         match estimations:
             case "native":
-                self._card = self._database.optimizer().cardinality_estimate
-                self._stats = self._database.statistics()
+                self._catalog = _NativeCatalog(database)
             case "perfect":
-                self._card = self._perfect_card_est
-                self._stats = pb.db.PreciseStatistics(self._database)
+                self._catalog = _PerfectCatalog(database)
+            case UesCatalog():
+                self._catalog = estimations
             case _:
                 assert_never(estimations)
                 raise ValueError(f"Unknown estimation type: {estimations}")
@@ -269,7 +386,7 @@ class UesJoinOrdering(pb.JoinOrdering):
         query = pb.transform.add_ec_predicates(query)
 
         expanding_tables, filter_tables = _determine_table_types(query, consumed=set(), schema=self._database.schema())
-        base_cards = {tab: self._filter_card(tab, query=query) for tab in query.tables()}
+        base_cards = {tab: self._catalog.filtered_cardinality(query, tab) for tab in query.tables()}
         join_keys = _determine_join_keys(query)
         max_freqs = {join_key: self._max_freq(join_key) for join_key in pb.util.flatten(join_keys.values())}
 
@@ -507,7 +624,7 @@ class UesJoinOrdering(pb.JoinOrdering):
         cardinalities.
         """
 
-        base_cards = {tab: self._filter_card(tab, query=query) for tab in query.tables()}
+        base_cards = {tab: self._catalog.filtered_cardinality(query, tab) for tab in query.tables()}
 
         candidates = set(filter_tables.keys())
         for filtering_tables in filter_tables.values():
@@ -550,11 +667,6 @@ class UesJoinOrdering(pb.JoinOrdering):
 
         return join_tree
 
-    def _filter_card(self, table: pb.TableReference, *, query: pb.qal.SelectStatement) -> pb.Cardinality:
-        """Computes the cardinality of a `table` after all matching filters have been applied."""
-        subquery = pb.transform.extract_subquery(query, table)
-        return self._card(subquery)
-
     def _max_freq(self, column: pb.ColumnReference) -> int:
         """Computes the maximum value frequency of the `column`."""
         if not pb.ColumnReference.assert_bound(column):
@@ -563,16 +675,7 @@ class UesJoinOrdering(pb.JoinOrdering):
         if _is_unique(column, database_or_schema=self._database):
             return 1
 
-        mcv = self._stats.most_common_values(column)
-        if mcv is None:
-            total_freq = self._stats.total_rows(column.table)
-            n_distinct = self._stats.num_distinct(column)
-
-            if total_freq is None or n_distinct is None:
-                raise ValueError(f"Cannot determine max frequency for column {column} due to missing statistics.")
-            return round(int(total_freq) / n_distinct)
-
-        return mcv.frequencies[0]
+        return self._catalog.max_frequency(column)
 
     def _filter_bound(
         self,

@@ -76,6 +76,7 @@ exclude = ["postbound_extensions/fastgres/**"]
 # These factories all return immutable value objects, so sharing one instance across all calls
 # (which is what a default argument does) is safe and intentional.
 extend-immutable-calls = [
+    "postbound_extensions.bayescard._core.BayesCardSpec.default",
     "postbound_extensions.lpbound._core.LpBoundSpec.default",
     "postbound_extensions.mscn._estimator.MscnHyperParams.default",
     "postbound_extensions.naru._hyperparams.NaruHyperParams.default",
