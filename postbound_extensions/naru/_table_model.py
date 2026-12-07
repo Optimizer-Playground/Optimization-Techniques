@@ -45,6 +45,19 @@ def _file_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", name)
 
 
+def _learning_rate(step: int, total_steps: int, params: NaruHyperParams) -> float:
+    """Learning rate for a (1-based) training step: linear warmup to the peak, then linear decay to 0.
+
+    The decay reaches 0 at the last step. Without it, the outputs for masked (wildcard) inputs stay noisy, which
+    directly affects estimates via wildcard-skipping (see the README).
+    """
+    warmup = params.warmup_steps
+    if step <= warmup:
+        return params.learning_rate * step / warmup
+    progress = (step - warmup) / max(1, total_steps - warmup)
+    return params.learning_rate * max(0.0, 1.0 - progress)
+
+
 class NaruTableModel:
     """A Naru estimator for a single table.
 
@@ -255,6 +268,7 @@ class NaruTableModel:
         batch_size = min(params.batch_size, n_rows)
         steps_per_epoch = math.ceil(n_rows / batch_size)
         n_epochs = max(params.epochs, math.ceil(params.min_training_steps / steps_per_epoch))
+        total_steps = n_epochs * steps_per_epoch
 
         optimizer = torch.optim.Adam(model.parameters(), lr=params.learning_rate)
         generator = torch.Generator().manual_seed(params.seed)
@@ -267,10 +281,8 @@ class NaruTableModel:
             total_loss = 0.0
             for batch_start in range(0, n_rows, batch_size):
                 step += 1
-                if params.warmup_steps > 0:
-                    lr = params.learning_rate * min(1.0, step / params.warmup_steps)
-                    for group in optimizer.param_groups:
-                        group["lr"] = lr
+                for group in optimizer.param_groups:
+                    group["lr"] = _learning_rate(step, total_steps, params)
 
                 batch = train_data[permutation[batch_start : batch_start + batch_size]].to(self._device)
                 loss = model.nll(model(batch), batch).mean()

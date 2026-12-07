@@ -26,6 +26,7 @@ from typing import Any
 import postbound as pb
 import torch
 
+from .. import util
 from ._made import InputEncoding, OutputEncoding
 from ._ordering import OrderingStrategy
 
@@ -73,9 +74,10 @@ class NaruHyperParams:
     batch_size : int
         Number of tuples per gradient step.
     learning_rate : float
-        (Peak) learning rate of the Adam optimizer.
+        Peak learning rate of the Adam optimizer. After the warmup, the learning rate decays linearly to 0 at the last
+        training step.
     warmup_steps : int
-        Number of steps for a linear learning rate warmup. 0 disables the warmup.
+        Number of steps for a linear learning rate warmup. 0 disables the warmup (the decay starts right away).
 
     Inference
     ---------
@@ -89,7 +91,8 @@ class NaruHyperParams:
     seed : int
         Seed for weight initialization, training, and progressive sampling (estimates are deterministic).
     device : str | None
-        The torch device to use for training and inference. *None* selects CUDA if available and the CPU otherwise.
+        The torch device to use for training and inference. *None* selects the first available device of CUDA, MPS,
+        and XPU, and the CPU otherwise.
         The device is not persisted along with the model.
     """
 
@@ -131,7 +134,13 @@ class NaruHyperParams:
         The remaining parameters are not specified by the paper. We chose them based on the entropy gap of the
         trained models (i.e. without looking at any query): columns with more than 1024 distinct values are
         bucketized, models are trained for 20 epochs (but at least 6000 gradient steps, which matters for small
-        tables) with a batch size of 1024 and Adam with a learning rate of 0.005 after a warmup of 200 steps.
+        tables) with a batch size of 1024 and Adam with a peak learning rate of 0.005 after a warmup of 200 steps.
+
+        After the warmup, the learning rate decays linearly to 0. The entropy gap alone does not justify this: it is
+        evaluated without column masking, whereas wildcard-skipping relies on the model's outputs for masked inputs.
+        With a constant learning rate, these outputs stay noisy and single-column filters on skewed columns were
+        overestimated up to 4x on Stats. The README explains why we do not use the reference implementation's
+        schedule.
         """
         return NaruHyperParams()
 
@@ -147,9 +156,7 @@ class NaruHyperParams:
         return replace(self, **changes)
 
     def resolve_device(self) -> torch.device:
-        if self.device is not None:
-            return torch.device(self.device)
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        return util.resolve_torch_device(self.device)
 
     def __json__(self) -> pb.util.jsondict:
         params = asdict(self)

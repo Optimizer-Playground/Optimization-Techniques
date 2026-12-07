@@ -373,6 +373,11 @@ class NaruEstimator(pb.CardinalityEstimator):
         If an estimator has already been stored at `catalog_path`, it is simply loaded. Otherwise, a new estimator is
         built and stored at that location. If a `workload` is given, the estimator is tailored to it (see
         `infer_from`). Otherwise, the entire schema is modeled (see `online`).
+
+        `workload` and `hyper_params` only take effect if a new estimator is built. A stored estimator always keeps
+        the hyperparameters it was built with (including inference parameters such as `num_samples`). The only
+        exception is `hyper_params.device`, which selects the device to load the stored models onto. To use different
+        hyperparameters, build the estimator at a new location.
         """
         log = wrap_logger(verbose)
         catalog_path = Path(catalog_path)

@@ -1,6 +1,6 @@
 [project]
 name = "PostBOUND-Playground"
-version = "0.1.0"
+version = "0.1.1"
 description = "A curated collection of interesting and novel ideas in query optimization for relational database systems, implemented using the PostBOUND framework."
 readme = "README.md"
 license = "GPL-3.0-or-later"

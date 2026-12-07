@@ -10,6 +10,7 @@ from typing import Any, override
 
 import pandas as pd
 import postbound as pb
+import torch
 from torch.utils.data import Dataset
 
 
@@ -98,6 +99,23 @@ class PandasDataset(Dataset):
         return list(self.df.iloc[index])
 
 
+def resolve_torch_device(device: str | None = "") -> torch.device:
+    """Resolves the device to use for PyTorch computations.
+
+    If a device is given explicitly, it will be used. Otherwise, we check common backends for their availability and
+    fall-back to CPU as a last resort.
+    """
+    if device:
+        return torch.device(device)
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.mps.is_available():
+        return torch.device("mps")
+    if torch.xpu.is_available():
+        return torch.device("xpu")
+    return torch.device("cpu")
+
+
 def _noop_parser[T](value: T) -> T:
     return value
 
@@ -168,6 +186,8 @@ def make_json_parser(column_dtype: str) -> Callable[[Any], Any]:
             return _bool_parser
 
         # same weird logic as in cast_value(). See its comments for details
+        case _ if column_dtype.startswith("varchar"):
+            return _noop_parser
         case _ if column_dtype.startswith("decimal"):
             return _decimal_parser
         case _ if column_dtype.startswith("numeric"):

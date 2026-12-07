@@ -84,7 +84,12 @@ when loading the model.
 The generally recommended pattern is to use `NaruEstimator.load_or_build()`. It
 checks, whether an estimator has already been persisted at the given location. If
 it has, it is simply loaded. Otherwise, a new estimator is built (tailored to the
-workload if one is given, otherwise for the entire schema) and stored.
+workload if one is given, otherwise for the entire schema) and stored. The
+workload and the hyperparameters only take effect when a new estimator is built: a
+stored estimator always keeps the hyperparameters it was built with, including
+inference parameters such as `num_samples`. Only the device is taken from the
+given hyperparameters. To use different hyperparameters, build the estimator at a
+new location.
 
 ## Example
 
@@ -194,9 +199,10 @@ in the reference implementation. We implement them as described in the paper:
 - With direct input/output connections and the natural ordering, only a subset of
   the input units is wired to the output layer (the mask uses the slice
   `curr:dist_size` instead of `curr:curr + dist_size`).
-- With direct input/output connections, the mask is always derived from the natural
-  ordering. If the model is trained with a different (fixed) ordering, the direct
-  connections violate the autoregressive property.
+- With direct input/output connections, the mask follows the `natural_ordering` flag
+  instead of the ordering that is actually used. If a fixed ordering is supplied while
+  the flag is set (which the reference's _train_model.py_ does for its default
+  seed 0), the direct connections violate the autoregressive property.
 - Columns whose domain size equals the embedding size crash the embedding code
   (inconsistent `<` and `<=` checks).
 - Progressive sampling with wildcard-skipping fails for queries with a single
@@ -209,9 +215,20 @@ in the reference implementation. We implement them as described in the paper:
 
 The learning rate is not specified in the paper. The reference implementation
 creates its Adam optimizer with a learning rate of 2e-4, but overwrites it with
-a constant 1e-2 in every step unless a warmup is specified. Our learning rate and
-training budget were chosen based on the entropy gap of the trained models (i.e.
-without looking at any queries), see `NaruHyperParams.default()`.
+a constant 1e-2 in every step unless a warmup is specified. All training recipes
+in its README specify a warmup (e.g. `--warmups=8000`), after which the learning
+rate decays proportionally to 1/√step. That schedule is parametrized for the
+~113,000 steps of the DMV recipe. With our training budget (~6,000 steps on Stats),
+a warmup of 8,000 steps never reaches the decay, and a proportionally shortened
+warmup decays too little. Both left the model's outputs for masked inputs (which
+wildcard-skipping relies on) as noisy as a constant learning rate, with q-errors up
+to 2x on single-column filters. Therefore, we use the minimal schedule that does
+decay to zero: a linear warmup to the peak learning rate, followed by a linear decay
+to 0 at the last step. On the Stats base-table filters (3 seeds per table), this
+reduced the maximum q-error from 1.23–2.05 (constant) to 1.09–1.12 (cosine decay
+performed the same). Peak learning rate and training budget were chosen based on
+the entropy gap of the trained models (i.e. without looking at any queries), see
+`NaruHyperParams.default()`.
 
 ### Our generalizations
 
@@ -267,9 +284,11 @@ assistant.
 ## Evaluation on Stats
 
 We evaluated our implementation on the Stats database (DuckDB) using the default
-hyperparameters. Training ran on an Apple M4 Pro (MPS) and took 20-75 seconds per
-table (about 3 minutes for the workload-tailored and 5 minutes for the schema-based
-estimator). Estimation takes 2-12 ms per table (median).
+hyperparameters. Training ran on an Apple M4 Pro (MPS) and took 30-110 seconds per
+table (about 5 minutes for the workload-tailored and 8 minutes for the schema-based
+estimator). Estimation takes about 2 ms per table (median). Training on MPS is not
+deterministic, so each number below comes from a single training run. In repeated
+trainings with different seeds, the maximum q-error per table varied by up to 0.1.
 
 **Base tables of the Stats workload.** The 146 Stats queries contain 350 distinct
 filtered base-table intermediates. Q-errors against the true cardinalities:
@@ -277,97 +296,75 @@ filtered base-table intermediates. Q-errors against the true cardinalities:
 | Estimator | Median | 95th | 99th | Max |
 | --------- | ------ | ---- | ---- | --- |
 | DuckDB (native) | 4.91 | 38.8 | 85.7 | 156.9 |
-| Naru, tailored to the workload (`infer_from`) | 1.00 | 1.18 | 1.31 | 1.34 |
-| Naru, entire schema (`online`) | 1.00 | 1.12 | 1.50 | 1.77 |
-| Naru, workload + _MutInfo_ ordering | 1.00 | 1.11 | 1.18 | 1.39 |
-| Naru, workload without wildcard-skipping | 1.00 | 1.06 | 1.91 | 1.95 |
+| Naru, tailored to the workload (`infer_from`) | 1.00 | 1.05 | 1.09 | 1.14 |
+| Naru, entire schema (`online`) | 1.00 | 1.05 | 1.07 | 1.09 |
+| Naru, workload + _MutInfo_ ordering | 1.00 | 1.04 | 1.09 | 1.12 |
+| Naru, workload without wildcard-skipping | 1.00 | 1.06 | 1.15 | 1.19 |
 
 Note that most base-table filters of the Stats workload are not very selective,
 which makes this setting rather easy for Naru (and DuckDB often falls back to a
 fixed selectivity of 20%).
 
-**Paper-style queries.** To stress the models, we also generated 1,200 queries over
-the Stats tables following Section 6.1.3 of the paper (5-11 filters per query,
-literals drawn from a random tuple), see _localtest-naru-synthetic.py_. Using the
-schema-based estimator:
+**Paper-style queries.** To stress the models, we also generated 1,600 queries over
+the Stats tables (200 per table) following Section 6.1.3 of the paper: each query
+filters 5-11 random columns (all columns for tables with fewer than 5), using the
+values of a random tuple as literals. Using the schema-based estimator:
 
 | Estimator | Selectivity | Queries | Median | 95th | 99th | Max |
 | --------- | ----------- | ------- | ------ | ---- | ---- | --- |
-| DuckDB | > 2% | 111 | 2.75 | 28.3 | 121 | 184 |
-| Naru | > 2% | 111 | 1.04 | 1.16 | 1.24 | 1.32 |
-| DuckDB | 0.5% - 2% | 32 | 12.9 | 42.6 | 65.2 | 74.0 |
-| Naru | 0.5% - 2% | 32 | 1.07 | 1.20 | 1.26 | 1.26 |
-| DuckDB | <= 0.5% | 1057 | 2.00 | 8065 | 34861 | 65612 |
-| Naru | <= 0.5% | 1057 | 1.00 | 7.50 | 53.3 | 303 |
+| DuckDB | > 2% | 150 | 2.64 | 14.5 | 65.2 | 106 |
+| Naru | > 2% | 150 | 1.01 | 1.10 | 1.13 | 1.14 |
+| DuckDB | 0.5% - 2% | 59 | 14.7 | 74.6 | 101 | 114 |
+| Naru | 0.5% - 2% | 59 | 1.05 | 1.29 | 1.37 | 1.41 |
+| DuckDB | <= 0.5% | 1391 | 2.00 | 10107 | 60637 | 65612 |
+| Naru | <= 0.5% | 1391 | 1.00 | 4.00 | 20.3 | 173 |
 
-The remaining tail errors are mostly caused by queries that select a single tuple
-via (near-)unique key columns, such as `Id` or `AccountId`. The schema-based model
-includes these columns (bucketized), and the paper's datasets did not contain
-such columns. Finer buckets (`max_domain_size=8192`) did not help at the same
-training budget; they made the tail worse.
+On the small Stats tables, so many filters usually identify a single tuple: 1,196
+of the 1,600 queries match at most two rows. The remaining tail errors are mostly
+caused by such queries when they filter (near-)unique key columns, such as `Id` or
+`AccountId`. The schema-based model includes these columns (bucketized), and the
+paper's datasets did not contain such columns.
 
 **End-to-end.** Injecting Naru's base-table estimates into DuckDB (all join
 estimates remain DuckDB's own) reduced the total runtime of the Stats workload from
-152 s to 75 s in a single run with a 120 s timeout. 23 queries became more than
-10% faster (e.g. q-107: 18.6 s to 1.6 s) and 4 queries became slower (at most
-1.3 s to 1.8 s). See _localtest-naru-e2e.py_.
-
-**Other workloads.** As a smoke test for different schemas and predicate types,
-we also trained workload-tailored models for 12 IMDB tables of the Join Order
-Benchmark. This exercises `LIKE`, `IN`, `OR`, `BETWEEN`, and `IS NULL` on text columns
-with millions of distinct values. We used a deliberately small training budget
-(50,000 sampled rows, 300 steps per table, CPU). All 152 distinct base-table filters
-could be estimated, with a median q-error of 1.00, a 90th percentile of 1.24, and
-a maximum of 7.0.
+138 s to 73 s in a single run with a 120 s timeout (no query timed out). Of the 30
+queries that ran longer than 0.1 s, 19 became more than 10% faster (e.g. q-107:
+16.2 s to 1.6 s, q-122: 27.9 s to 9.4 s), and none became more than 10% slower.
 
 ## Comparison with the Reference Implementation
 
 We compared our implementation against the reference implementation on the
-base-table filters of Stats (352 distinct filters) and JOB-light (46 distinct
-filters on IMDB), see _localtest-naru-reference.py_. Both implementations modeled
-the same columns (all filtered columns of the workload), used the same architecture
-(ResMADE, 5 x 256 units, direct I/O connections, wildcard-skipping), the same
-training budget (20 epochs, at least 6,000 steps, batch size 1,024), and 2,000
-progressive samples. Otherwise, the reference ran with the settings of its README:
-binary input / one-hot output encoding, exact domains, and its warmup schedule.
-We loaded the reference code unmodified, except for patching the single-filter crash
-listed above (in memory). For JOB-light, both implementations were trained on the
-same 300,000-row random sample per table: the reference needs one output unit per
-distinct value, and with larger samples, training on `company_id` and `keyword_id`
-alone took several hours. Truth is the exact `COUNT(*)` on the full tables.
+filtered base tables of the Stats workload. Both implementations modeled the same
+columns (all filtered columns of the workload), used the same architecture (ResMADE,
+5 x 256 units, direct I/O connections, wildcard-skipping), the same training budget
+(20 epochs, at least 6,000 steps, batch size 1,024), and 2,000 progressive samples.
+Otherwise, the reference ran with the settings of its README: binary input / one-hot
+output encoding, exact domains, and its learning rate schedule with 8,000 warmup
+steps (which this training budget never leaves, see above). We loaded the reference
+code unmodified, except for patching the single-filter crash listed above (in
+memory). Both implementations trained on the full tables. Truth is the exact
+`COUNT(*)`.
 
-| Workload | Estimator | Median | 90th | 95th | 99th | Max | Training | Parameters |
-| -------- | --------- | ------ | ---- | ---- | ---- | --- | -------- | ---------- |
-| Stats | ours | 1.00 | 1.07 | 1.18 | 1.31 | 1.34 | 3 min | 5.1 M |
-| Stats | reference | 1.01 | 1.08 | 1.13 | 2.01 | 2.08 | 87 min | 170 M |
-| JOB-light | ours | 1.04 | 1.12 | 1.16 | 5.36 | 8.70 | 2 min | 3.4 M |
-| JOB-light | reference | 1.09 | 4.98 | 7.20 | 9.20 | 10.5 | 14 min | 37 M |
+| Estimator | Median | 90th | 95th | 99th | Max | Training | Parameters | Latency |
+| --------- | ------ | ---- | ---- | ---- | --- | -------- | ---------- | ------- |
+| ours | 1.00 | 1.02 | 1.05 | 1.09 | 1.14 | 5 min | 5.1 M | 3 ms |
+| reference | 1.01 | 1.07 | 1.10 | 2.02 | 2.08 | 87 min | 170 M | 78 ms |
 
-On filters with at most one predicate per column, both implementations are about
-equally accurate (Stats: max 1.32 vs. 2.08; JOB-light: 95th percentile 1.22 vs.
-2.52, max 8.7 vs. 5.0). The large reference errors on JOB-light come from range
-predicates on `production_year`, where the reference only keeps the last bound
-(e.g. `> 1980 AND < 1984` becomes `< 1984`, q-error 10.5 vs. 1.08 for ours). On
-Stats, dropping a bound changes the true cardinality for 147 of 179 such filters,
-but the dropped bounds rarely restrict much (at most by 1.29x), so the effect is
-small there. The reference's tail on Stats comes from `votes.BountyAmount` (99.5%
-NULL), which it overestimates by about 2x, compared to 1.2-1.3x for ours.
+The reference's tail comes from `votes.BountyAmount` (99.5% NULL): it overestimates
+all 13 filters on this column by 1.9-2.1x, compared to at most 1.14x for ours.
+Filters with several predicates on the same column (178 of the 351 filters, mostly
+two-sided ranges), where the reference only keeps the last predicate, do not change
+the picture on Stats (max 1.13 for ours vs. 2.08 for the reference, similar to
+the remaining filters). The dropped bounds are mostly loose (e.g. `>= 0`), so they
+rarely restrict the result much.
 
 The remaining differences:
 
-- Our domains are computed on the full table even if the model is trained on a
-  sample, so values that are missing from the sample still have known frequencies.
-  The reference only knows values that are in the training data (e.g.
-  `keyword_id = 8200` with 5 matching rows: estimate 0 vs. 5 for ours).
-- Our largest error is `mi_idx.info_type_id = 113` (10 of 2.4 M rows; estimate 87,
-  reference 35). Such rare values only appear a handful of times in a 300K sample,
-  so both models are limited by their training data.
 - Training time and model size mainly come from the reference's one-hot output
   over exact domains (e.g. 54 M parameters and 23 min for `postHistory`, which has
   190K distinct timestamps). Ours caps each column at 1,024 equi-depth buckets.
-- Estimation latency is similar on JOB-light (about 2 ms median). On Stats, the
-  reference takes 77 ms vs. 3 ms (median), mostly because of its large output
-  layers.
+- Estimation is about 25x slower for the reference (median), mostly because of its
+  large output layers.
 
 ## Authors and License
 

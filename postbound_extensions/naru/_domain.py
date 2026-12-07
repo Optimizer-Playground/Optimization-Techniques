@@ -450,7 +450,8 @@ class ColumnDomain:
                 for literal in literals:
                     matches |= self._compare(operator.eq, literal)
                 if op == pb.qal.BinaryOperator.In:
-                    return self._truth(true=matches, false=~matches)
+                    # x IN (..., NULL) is never false: it is unknown for all non-matching values
+                    return self._truth(true=matches, false=no_values if has_null_literal else ~matches)
                 # x NOT IN (..., NULL) is never true
                 return self._truth(true=no_values if has_null_literal else ~matches, false=matches)
 
