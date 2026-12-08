@@ -445,7 +445,7 @@ class PiecewiseConstantFn:
 
     def cardinality(self) -> int:
         """Computes the upper bound of the output relation's cardinality."""
-        return self._values @ self._widths
+        return self._values @ self._widths  # type: ignore
 
     def integ(self) -> PiecewiseLinearFn:
         """Integrates the PCF, which yields a piecewise linear function.

@@ -91,7 +91,7 @@ class FastgresMinMaxComponent(StatisticsComponent):
 
         @staticmethod
         @override
-        def object_hook(obj: dict[str, Any]) -> Any:
+        def object_hook(obj: dict[str, Any]) -> Any:  # type: ignore
             for key, value in obj.items():
                 if isinstance(value, str):
                     try:

@@ -30,14 +30,26 @@ it is either confirmed with evidence or ruled out.
 3. Read `postbound_extensions/$ARGUMENTS/AUDIT-SCOPE.md`.
    - If it does not exist, draft one from [scope-template.md](scope-template.md), the optimizer's
      README and its paper, write it to that path, and **stop and ask the user to confirm it**
-     before doing any further work.
+     before doing any further work. If the optimizer was built with the `optimizer-implementation`
+     skill, its `IMPLEMENTATION-SCOPE.md` is the main input: take the reference code path, the
+     exclusions and the building blocks from it, and derive the focus areas from its building blocks
+     (most important to the optimizer's output first).
    - If it exists, proceed without asking.
-4. Read the optimizer's README. Everything listed as a non-goal is **out of scope**, as is anything
-   the scope file excludes. Documented deviations from the paper are in scope only insofar as the
-   README's description of them is wrong or they cause a defect elsewhere.
-5. Load the focus checklist for the scope's `family` from `focus/` (see the list below). The scope
+4. Read the optimizer's README and, if present, `IMPLEMENTATION-SCOPE.md`. Everything listed as a
+   non-goal or as out of scope there is **out of scope**, as is anything the audit scope file
+   excludes. Documented deviations from the paper (README "Deviations", the implementation scope's
+   deviations and decisions) are settled: they are in scope only insofar as their description is
+   wrong, they are not implemented as described, or they cause a defect elsewhere.
+5. Read the project-wide rules in
+   [../optimizer-implementation/guidelines.md](../optimizer-implementation/guidelines.md) (the
+   rules marked **project-wide**, and the fidelity section). Behaviour that follows one of them is
+   not a defect: report it as an accepted consequence, at most. Examples: a subtle flaw of the
+   paper's algorithm that is reproduced and documented on purpose, or estimation differences that
+   only come from casting filter literals to the column type. A subtle paper flaw that is reproduced
+   but **not** documented is a documentation issue; a fatal one that was not corrected is a defect.
+6. Load the focus checklist for the scope's `family` from `focus/` (see the list below). The scope
    file's own focus items come first; the checklist adds what past audits found worth checking.
-6. If a previous audit report exists (`<optimizer>-audit.md` in the optimizer directory), read it.
+7. If a previous audit report exists (`<optimizer>-audit.md` in the optimizer directory), read it.
    Re-verify every item marked as fixed in its fix list, and say in the new report which ones still
    reproduce. Items listed under "Not addressed" are settled decisions; do not raise them again
    unless their stated reason no longer holds.
@@ -45,8 +57,8 @@ it is either confirmed with evidence or ruled out.
 Focus checklists:
 
 - `learned-plan-selection` → [focus/learned-plan-selection.md](focus/learned-plan-selection.md) (Bao, FASTgres)
-- `learned-cardinality` → [focus/learned-cardinality.md](focus/learned-cardinality.md) (MSCN)
-- `cardinality-bounds` → [focus/cardinality-bounds.md](focus/cardinality-bounds.md) (SafeBound, UES)
+- `learned-cardinality` → [focus/learned-cardinality.md](focus/learned-cardinality.md) (MSCN, BayesCard)
+- `cardinality-bounds` → [focus/cardinality-bounds.md](focus/cardinality-bounds.md) (SafeBound, UES, LpBound)
 - anything else → [focus/generic.md](focus/generic.md)
 
 ## 2. Sources
@@ -59,6 +71,12 @@ Read, in this order:
    produced the paper's results, not every script in the repository;
 3. our implementation, end to end, starting from the entry points a user actually calls (default
    constructors, `load_or_build`, factory methods), not only the core algorithm.
+
+If the implementation's working notes exist (`~/.claude/claude-scratch/$ARGUMENTS/NOTES.md`, or
+the older `~/.cache/claude-scratch/$ARGUMENTS/`), you may use them as pointers: reference
+`file:line` locations, probe scripts, known edge cases. They are not evidence. The audit is an
+independent check, so verify every claim in them yourself, and do not skip a component because the notes
+call it verified.
 
 While reading, keep a running list of every point where **paper and reference disagree**. The report
 must contain this table even if our implementation follows one of them consistently.
@@ -89,3 +107,8 @@ Write the report to `<optimizer>-audit.md` in the optimizer directory, following
 `<optimizer>-audit-<YYYY-MM-DD>.md` instead of overwriting it.
 
 Before finishing, check the report against the template's checklist at its end.
+
+When the user decides something while going through the findings that clearly applies beyond this
+optimizer ("this is probably a project-wide rule"), record it in the report's decisions and suggest
+adding it to [../optimizer-implementation/guidelines.md](../optimizer-implementation/guidelines.md),
+so later implementations and audits follow it.

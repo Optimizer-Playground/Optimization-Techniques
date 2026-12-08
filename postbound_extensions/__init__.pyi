@@ -1,6 +1,7 @@
 from . import (
     bao,
     bayescard,
+    factorjoin,
     fastgres,
     lpbound,
     meta,
@@ -17,6 +18,7 @@ from . import (
 __all__ = [
     "bao",
     "bayescard",
+    "factorjoin",
     "fastgres",
     "lpbound",
     "meta",

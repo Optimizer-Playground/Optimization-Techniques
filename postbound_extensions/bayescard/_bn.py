@@ -104,12 +104,12 @@ class BayesNetwork:
         self,
         *,
         table: pb.TableReference,
-        n_rows: pb.Cardinality,
+        n_rows: pb.Cardinality | float,
         nodes: Iterable[BayesNode],
         key_columns: Sequence[pb.ColumnReference] = (),
     ) -> None:
         self._table = table
-        self._n_rows = n_rows
+        self._n_rows = float(n_rows)
         self._nodes = _topological_order(nodes)
         self._key_columns = tuple(key_columns)
 
@@ -134,7 +134,7 @@ class BayesNetwork:
     @property
     def n_rows(self) -> pb.Cardinality:
         """The total number of rows in the table (not the training sample size). NULLs are part of the model."""
-        return self._n_rows
+        return pb.Cardinality.of(self._n_rows)
 
     @property
     def columns(self) -> Sequence[pb.ColumnReference]:
@@ -213,7 +213,7 @@ class BayesNetwork:
         return pb.Cardinality.of(float(self.predict_distribution(evidence)))
 
     def total_cardinality(self) -> pb.Cardinality:
-        return self._n_rows
+        return pb.Cardinality.of(self._n_rows)
 
     def key_distribution(self, evidence: Evidence | None = None) -> np.ndarray:
         """FactorJoin entry point: |T| * P(evidence, keys) with one axis per key column (in `key_columns` order)."""

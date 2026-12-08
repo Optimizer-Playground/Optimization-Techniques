@@ -97,7 +97,8 @@ PostBOUND"). Later audits treat these as settled.>
 - [ ] The scope section names the commit and the date.
 - [ ] The results table has an "as shipped" row and a reference row on the same data, or says why not.
 - [ ] Every issue has Where / What happens / Evidence / Impact / Fix, and a severity.
-- [ ] No issue concerns a README non-goal or a scope exclusion.
+- [ ] No issue concerns a README non-goal or a scope exclusion, a documented deviation, or behaviour required by a project-wide rule
+  (`../optimizer-implementation/guidelines.md`).
 - [ ] Every impact claim is measured or explicitly labelled as not measured.
 - [ ] Differences within the noise floor are described as such.
 - [ ] The paper-vs-reference table is present.

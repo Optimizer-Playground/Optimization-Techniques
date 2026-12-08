@@ -38,7 +38,7 @@ dev = [
     "pre-commit>=4.4",
     "pytest>=9.0.2",
     "ruff==0.16.6",
-    "ty==0.0.78",
+    "ty==1.0",
 ]
 
 
@@ -77,6 +77,7 @@ exclude = ["postbound_extensions/fastgres/**"]
 # (which is what a default argument does) is safe and intentional.
 extend-immutable-calls = [
     "postbound_extensions.bayescard._core.BayesCardSpec.default",
+    "postbound_extensions.factorjoin._core.FactorJoinSpec.default",
     "postbound_extensions.lpbound._core.LpBoundSpec.default",
     "postbound_extensions.mscn._estimator.MscnHyperParams.default",
     "postbound_extensions.naru._hyperparams.NaruHyperParams.default",
@@ -85,6 +86,7 @@ extend-immutable-calls = [
 ]
 
 [tool.uv.sources]
+postbound = { git = "https://github.com/Optimizer-Playground/PostBOUND.git", rev = "15f7fcfaf994111d27aeed239a890a6977a05dc1" }
 
 [tool.ty.rules]
 missing-override-decorator = "error"
