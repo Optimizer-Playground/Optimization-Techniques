@@ -282,10 +282,10 @@ class FrequencyWeights[T]:
             lo, hi = 0, len(self._values)
             if constraint.lower is not None:
                 bisect_lower = bisect.bisect_left if constraint.lower_inclusive else bisect.bisect_right
-                lo = bisect_lower(self._values, constraint.lower)
+                lo = bisect_lower(self._values, constraint.lower)  # type: ignore
             if constraint.upper is not None:
                 bisect_upper = bisect.bisect_right if constraint.upper_inclusive else bisect.bisect_left
-                hi = bisect_upper(self._values, constraint.upper)
+                hi = bisect_upper(self._values, constraint.upper)  # type: ignore
             hi = max(lo, hi)
             candidates = range(lo, hi)
 
