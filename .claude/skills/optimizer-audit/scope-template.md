@@ -35,6 +35,8 @@ In priority order. The family checklist adds to these.
 ## Excluded
 
 - Everything listed as a non-goal in the README.
+- Everything listed as out of scope in `IMPLEMENTATION-SCOPE.md`, if present; its deviations and
+  decisions are settled.
 - Standalone tools (query sampler, training-data generators) and PostBOUND itself, unless listed
   as a focus area above.
 - <further exclusions specific to this audit>
