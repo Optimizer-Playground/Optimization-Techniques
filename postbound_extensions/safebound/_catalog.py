@@ -2218,6 +2218,10 @@ class _Predicate2PCF(pb.qal.PredicateVisitor[PiecewiseConstantFn]):
 class CatalogLike(Protocol):
     def retrieve_stats(self, query: pb.SqlQuery) -> Mapping[pb.ColumnReference, PiecewiseConstantFn]: ...
 
+    def retrieve_pcf(
+        self, join_col: pb.ColumnReference, filters: pb.qal.AbstractPredicate | None
+    ) -> PiecewiseConstantFn: ...
+
 
 class SafeBoundCatalog:
     """The SafeBound catalog acts as the central storage for all conditioned and unconditioned PCFs.

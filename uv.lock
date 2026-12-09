@@ -2573,7 +2573,7 @@ wheels = [
 [[package]]
 name = "postbound"
 version = "0.24.0.dev0"
-source = { git = "https://github.com/Optimizer-Playground/PostBOUND.git?rev=15f7fcfaf994111d27aeed239a890a6977a05dc1#15f7fcfaf994111d27aeed239a890a6977a05dc1" }
+source = { git = "https://github.com/Optimizer-Playground/PostBOUND.git?rev=3460236f65c47c4553b248c5408cb611d2a570b4#3460236f65c47c4553b248c5408cb611d2a570b4" }
 dependencies = [
     { name = "lazy-loader" },
     { name = "levenshtein" },
@@ -2589,7 +2589,7 @@ dependencies = [
 
 [[package]]
 name = "postbound-playground"
-version = "0.1.1"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "lazy-loader" },
@@ -2627,7 +2627,7 @@ requires-dist = [
     { name = "onnx", specifier = ">=1.23.2" },
     { name = "onnxruntime", specifier = ">=1.31.1" },
     { name = "pandas", specifier = ">=2.3.3" },
-    { name = "postbound", git = "https://github.com/Optimizer-Playground/PostBOUND.git?rev=15f7fcfaf994111d27aeed239a890a6977a05dc1" },
+    { name = "postbound", git = "https://github.com/Optimizer-Playground/PostBOUND.git?rev=3460236f65c47c4553b248c5408cb611d2a570b4" },
     { name = "pyarrow", specifier = ">=23.0.1" },
     { name = "scikit-learn", specifier = ">=1.8.0" },
     { name = "scipy", specifier = ">=1.17.0" },

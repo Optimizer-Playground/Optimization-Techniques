@@ -1,6 +1,6 @@
 [project]
 name = "PostBOUND-Playground"
-version = "0.1.1"
+version = "0.2.0"
 description = "A curated collection of interesting and novel ideas in query optimization for relational database systems, implemented using the PostBOUND framework."
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -86,7 +86,7 @@ extend-immutable-calls = [
 ]
 
 [tool.uv.sources]
-postbound = { git = "https://github.com/Optimizer-Playground/PostBOUND.git", rev = "15f7fcfaf994111d27aeed239a890a6977a05dc1" }
+postbound = { git = "https://github.com/Optimizer-Playground/PostBOUND.git", rev = "3460236f65c47c4553b248c5408cb611d2a570b4" }
 
 [tool.ty.rules]
 missing-override-decorator = "error"
