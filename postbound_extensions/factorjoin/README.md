@@ -21,7 +21,10 @@ by PK/FK relationships) are split into _k_ bins by the Greedy Bin Selection
 Algorithm (GBSA). For every key and bin, FactorJoin stores the count of the bin's
 most frequent value (MFV). Variable elimination bounds the join size of every bin
 by these MFV counts. The result is a _probabilistic_ upper bound: it is a true upper
-bound as long as the single-table estimates do not under-estimate the true cardinalities.
+bound as long as the single-table estimates do not under-estimate the true cardinalities
+and no table joins over more than two keys in the query. Tables with more keys are
+approximated by assuming independent keys (see below), which can under-estimate
+the cardinality even if the single-table estimates are exact.
 
 We implement FactorJoin from scratch based on the original paper, its technical
 report and the reference implementation. Under the hood we use NumPy for the
@@ -98,6 +101,10 @@ cyclic queries) and conjunctive filters. Some restrictions apply:
   the same key group.
 - A join class must not contain two keys of the same table (e.g.
   `a.x = b.y AND a.z = b.y`).
+- Unsupported joins are currently not rejected up front. Outer joins, disjunctive
+  join predicates and joins between non-key columns raise a `ValueError` when an
+  estimate is calculated. Non-equi joins (e.g. `a.x < b.y`) form no join class, so
+  their tables are estimated as a cross product.
 - Which filters are supported depends on the single-table estimator. `BayesCard`
   supports the predicates of `postbound_extensions.bayescard` and ignores all other
   predicates (e.g. _LIKE_, _OR_) with a warning. `RandomSampler` evaluates the
@@ -209,11 +216,12 @@ errors. In particular:
   defines the domain size (the reference uses the number of rows). Gaps of the
   pseudocode are filled from the reference: unique keys (e.g. primary keys) do not
   influence the binning and values that only occur in them get an extra bin (i.e.
-  at most _k_ + 1 bins), values that are new to a key are assigned to the bin with
-  the closest mean frequency (of the current key, the reference uses the first
-  key's), bins are split at the minimum-variance threshold, and the last key uses
-  the entire remaining budget. Two bugs of the reference's binning are not
-  reproduced. See `gbsa()` for details.
+  at most _k_ + 1 bins; as in the reference's non-greedy binning paths, its GBSA
+  path puts these values into bin 0), values that are new to a key are assigned
+  to the bin with the closest mean frequency (of the current key, the reference
+  uses the first key's), bins are split at the minimum-variance threshold, and
+  the last key uses the entire remaining budget. Two bugs of the reference's
+  binning are not reproduced. See `gbsa()` for details.
 - **NULL keys** do not belong to any bin, since they never satisfy an equi-join.
 - **MFVs of 2-D factors.** Tables that join over two keys carry the 1-D MFVs of
   both keys, as described in the paper. The reference uses 2-D MFVs per bin cell
@@ -222,7 +230,8 @@ errors. In particular:
 - **More than two keys.** Tables that join over more than two keys in a query are
   split into 1-D factors, assuming independence between the keys (as in the
   reference's sampling path). Neither paper nor reference describe higher
-  dimensional factors.
+  dimensional factors. If the keys are correlated, the result is no longer an upper
+  bound, even with exact single-table estimates.
 - **MFVs of joined tables.** During variable elimination, the paper multiplies "the
   corresponding" MFV counts of the joined tables. Once a variable is summed out,
   the corresponding bin is undefined. We multiply the MFVs of the remaining keys
@@ -234,13 +243,20 @@ errors. In particular:
   the reference's heuristic, including a quirk of its tie-breaking (see
   `FactorGraph.elimination_order()`).
 - **Sampling.** `RandomSampler` draws a fresh sample for every estimate with
-  filters (consistent within one query) instead of materializing one sample table
-  per table, since we do not modify the database. Tables without filters are not
-  sampled, their exact key distribution is used (as in the reference). Filters that
-  match no sampled row are estimated as 0. The reference falls back to the
-  unfiltered key distribution with a small table size in this case, which we do
-  not reproduce. Different from the reference,
-  `min_sample_size` also applies to larger tables whose sample would be smaller.
+  filters (cached per query for identical requests) instead of materializing one
+  sample table per table, since we do not modify the database. Tables without
+  filters are not sampled, their exact key distribution is used (as in the
+  reference). Different from the reference, `min_sample_size` also applies to
+  larger tables whose sample would be smaller.
+- **Empty samples.** The paper does not specify how filters that match no sampled
+  row are estimated. An estimate of 0 would turn the bound of every intermediate
+  that contains the table into 0, so we follow the reference: the filtered table
+  is assumed to contain a single sampled row, distributed like the unfiltered
+  table. Scaled up, this is |T| / sample size rows, e.g. 100 rows for large tables
+  at a 1% sampling rate (the reference always assumes 100 rows, capped at the table
+  size). Different from the reference, tables that are sampled completely (at
+  most `min_sample_size` rows) are estimated as 0 in this case, since then no row
+  satisfies the filters.
 - **BayesCard columns.** The paper does not specify which columns the BayesCard
   networks model. If a workload is given, they model the columns that the workload
   filters on, otherwise all columns of the table (the reference models all columns

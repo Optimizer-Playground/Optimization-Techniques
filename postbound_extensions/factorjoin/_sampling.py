@@ -17,9 +17,14 @@ class RandomSampler:
     The paper estimates the factors of IMDB-JOB "by sampling with a 1% sampling rate" (Sec. 6.1). Every call with
     filters draws a fresh uniform sample of `sample_size` rows inside the database (``ORDER BY random() LIMIT n``),
     applies the filters to it and scales the matching rows by ``|T| / sample_size``. Consequently, estimates of
-    different calls are not consistent with each other, and filters that match no sampled row are estimated as 0
-    (both inherent to the paper's uniform sampling). The reference instead materializes one Bernoulli sample per table
-    once; we do not modify the database.
+    different calls are not consistent with each other (inherent to the paper's uniform sampling). The reference
+    instead materializes one Bernoulli sample per table once; we do not modify the database.
+
+    If no sampled row satisfies the filters, we follow the reference (``load_sample.py:41-44``): the filtered table is
+    assumed to contain a single sampled row (i.e. ``|T| / sample_size`` rows), distributed like the unfiltered table.
+    The paper does not specify this case, and an estimate of 0 would turn the bound of every intermediate that
+    contains the table into 0. Different from the reference, tables whose sample contains all rows (see
+    `min_sample_size`) are estimated as 0 in this case, since no row of the table satisfies the filters.
 
     Without filters, the table is not sampled: its exact key distribution (cached) and size are returned, as in the
     reference (``load_sample.py:62``).
@@ -110,14 +115,20 @@ class RandomSampler:
         result_set = self._database.execute_query(filter_query, raw=True)
         assert result_set is not None
 
+        matching_rows = 0
         for row in result_set:
             key_values = row[:-1]
             count = row[-1]
+            matching_rows += count
             bin_indices = tuple(self._resolve_bin(key, value) for key, value in zip(keys, key_values))
             if any(idx == Binning.NO_BIN for idx in bin_indices):
                 continue
 
             abs_dist[bin_indices] += count
+
+        if matching_rows == 0:
+            unfiltered = self._unfiltered_distribution(keys)
+            return unfiltered / max(self._total_card, 1) * self._empty_sample_card()
 
         distribution = abs_dist / self._sample_size * self._total_card
         return distribution
@@ -139,8 +150,19 @@ class RandomSampler:
         filter_query = pb.qal.as_query(filter_cte, filter_select, filter_from, filter_where)
 
         sampled_card = self._database.execute_query(filter_query)
+        if sampled_card == 0:
+            return pb.Cardinality.of(round(self._empty_sample_card()))
         total = round((sampled_card / self._sample_size) * self._total_card)
         return pb.Cardinality.of(total)
+
+    def _empty_sample_card(self) -> float:
+        """The size of a filtered table whose sample contains no matching row: one sampled row, scaled up.
+
+        If the sample contains the entire table, no row satisfies the filters and the size is exactly 0.
+        """
+        if self._sample_size >= self._total_card:
+            return 0.0
+        return self._total_card / self._sample_size
 
     def _unfiltered_distribution(self, keys: Sequence[pb.ColumnReference]) -> np.ndarray:
         """The exact key distribution of the entire table (cached per key combination).
