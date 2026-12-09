@@ -120,6 +120,6 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
-from ._ues import UesEstimationType, UesJoinOrdering, UesOperators, UesOptimizer
+from ._ues import UesCatalog, UesEstimationType, UesJoinOrdering, UesOperators, UesOptimizer
 
-__all__ = ["UesEstimationType", "UesJoinOrdering", "UesOperators", "UesOptimizer"]
+__all__ = ["UesCatalog", "UesEstimationType", "UesJoinOrdering", "UesOperators", "UesOptimizer"]
