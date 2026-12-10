@@ -706,6 +706,7 @@ def fdsb(
         root = _select_acyclic_root(acyclic)
         decomposed = decompose_acyclic(acyclic, root, statistics=statistics)
         cardinality = decomposed.cardinality()
+        cardinality = max(cardinality, 0)  # Ensure that the cardinality is non-negative
         best_bound = min(cardinality, best_bound)
 
     return pb.Cardinality(best_bound)
